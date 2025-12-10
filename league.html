@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>My League Manager</title>
+  <style>
+    body { font-family: sans-serif; margin: 20px; }
+    input, button { margin: 5px 0; padding: 5px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 20px; }
+    th, td { border: 1px solid #666; padding: 5px; text-align: center; }
+    th { background: #eee; }
+  </style>
+</head>
+<body>
+
+<h1>League Manager</h1>
+
+<h2>Teams</h2>
+<input type="text" id="teamName" placeholder="Enter team name">
+<button id="addTeamBtn">Add Team</button>
+<button id="clearTeamsBtn">Clear All Teams</button>
+
+<ul id="teamList"></ul>
+
+<hr>
+
+<button id="genSchedBtn">Generate Round‑Robin Schedule</button>
+
+<h2>Schedule & Results</h2>
+<table id="scheduleTable">
+  <thead><tr><th>Match #</th><th>Home</th><th>Away</th><th>Home Score</th><th>Away Score</th><th>Save</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<h2>Standings</h2>
+<table id="standingsTable">
+  <thead><tr><th>Pos</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<script>
+// --- Data + Storage ---
+const STORAGE_KEY = 'myLeagueData';
+
+function loadData() {
+  const s = localStorage.getItem(STORAGE_KEY);
+  if (s) {
+    try {
+      return JSON.parse(s);
+    } catch (e) {}
+  }
+  return { teams: [], matches: [] };
+}
+
+function saveData(data) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+let data = loadData();
+
+// --- UI Elements ---
+const teamListEl = document.getElementById('teamList');
+const teamNameInput = document.getElementById('teamName');
+const addTeamBtn = document.getElementById('addTeamBtn');
+const clearTeamsBtn = document.getElementById('clearTeamsBtn');
+const genSchedBtn = document.getElementById('genSchedBtn');
+const scheduleTable = document.getElementById('scheduleTable').querySelector('tbody');
+const standingsTable = document.getElementById('standingsTable').querySelector('tbody');
+
+// --- Render functions ---
+function renderTeamList() {
+  teamListEl.innerHTML = '';
+  data.teams.forEach((t, i) => {
+    const li = document.createElement('li');
+    li.textContent = t;
+    teamListEl.appendChild(li);
+  });
+}
+
+function renderSchedule() {
+  scheduleTable.innerHTML = '';
+  data.matches.forEach((m, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${idx+1}</td>
+      <td>${m.home}</td>
+      <td>${m.away}</td>
+      <td><input type="number" min="0" data-index="${idx}" data-side="home" value="${m.scoreHome !== null ? m.scoreHome : ''}"></td>
+      <td><input type="number" min="0" data-index="${idx}" data-side="away" value="${m.scoreAway !== null ? m.scoreAway : ''}"></td>
+      <td><button data-index="${idx}">Save</button></td>
+    `;
+    scheduleTable.appendChild(tr);
+  });
+  // attach save handlers
+  scheduleTable.querySelectorAll('button').forEach(btn => {
+    btn.onclick = () => {
+      const idx = btn.getAttribute('data-index');
+      const inpH = scheduleTable.querySelector(`input[data-index="${idx}"][data-side="home"]`);
+      const inpA = scheduleTable.querySelector(`input[data-index="${idx}"][data-side="away"]`);
+      const h = parseInt(inpH.value);
+      const a = parseInt(inpA.value);
+      data.matches[idx].scoreHome = isNaN(h) ? null : h;
+      data.matches[idx].scoreAway = isNaN(a) ? null : a;
+      saveData(data);
+      renderStandings();
+    };
+  });
+}
+
+function renderStandings() {
+  standingsTable.innerHTML = '';
+  const stats = {};
+  data.teams.forEach(t => {
+    stats[t] = {P:0,W:0,D:0,L:0,GF:0,GA:0,GD:0,Pts:0};
+  });
+  data.matches.forEach(m => {
+    if (m.scoreHome === null || m.scoreAway === null) return;
+    const h = m.home, a = m.away;
+    const sh = m.scoreHome, sa = m.scoreAway;
+    stats[h].P++; stats[a].P++;
+    stats[h].GF += sh; stats[h].GA += sa;
+    stats[a].GF += sa; stats[a].GA += sh;
+    if (sh > sa) {
+      stats[h].W++; stats[h].Pts += 3; stats[a].L++;
+    } else if (sa > sh) {
+      stats[a].W++; stats[a].Pts += 3; stats[h].L++;
+    } else {
+      stats[h].D++; stats[a].D++; stats[h].Pts++; stats[a].Pts++;
+    }
+  });
+  for (const t of data.teams) {
+    stats[t].GD = stats[t].GF - stats[t].GA;
+  }
+  const arr = data.teams.map(t => ({team: t, ...stats[t]}));
+  arr.sort((a,b) => {
+    if (b.Pts !== a.Pts) return b.Pts - a.Pts;
+    if (b.GD !== a.GD) return b.GD - a.GD;
+    return b.GF - a.GF;
+  });
+  arr.forEach((s, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${i+1}</td>
+      <td>${s.team}</td>
+      <td>${s.P}</td>
+      <td>${s.W}</td>
+      <td>${s.D}</td>
+      <td>${s.L}</td>
+      <td>${s.GF}</td>
+      <td>${s.GA}</td>
+      <td>${s.GD}</td>
+      <td>${s.Pts}</td>
+    `;
+    standingsTable.appendChild(tr);
+  });
+}
+
+// --- Actions ---
+addTeamBtn.onclick = () => {
+  const name = teamNameInput.value.trim();
+  if (name && !data.teams.includes(name)) {
+    data.teams.push(name);
+    data.matches = []; // clear schedule, require regen  
+    saveData(data);
+    renderTeamList();
+    renderSchedule();
+    renderStandings();
+  }
+  teamNameInput.value = '';
+};
+
+clearTeamsBtn.onclick = () => {
+  if (!confirm("Clear all teams and data?")) return;
+  data = {teams: [], matches: []};
+  saveData(data);
+  renderTeamList();
+  renderSchedule();
+  renderStandings();
+};
+
+genSchedBtn.onclick = () => {
+  const t = data.teams.slice();
+  const n = t.length;
+  if (n < 2) {
+    alert("Need at least 2 teams");
+    return;
+  }
+  const ids = t.slice();
+  // round robin rotation
+  if (ids.length % 2 === 1) ids.push(null);
+  const N = ids.length;
+  const matches = [];
+  for (let r = 0; r < N-1; r++) {
+    for (let i = 0; i < N/2; i++) {
+      const a = ids[i];
+      const b = ids[N-1-i];
+      if (a !== null && b !== null) {
+        matches.push({home: a, away: b, scoreHome: null, scoreAway: null});
+      }
+    }
+    ids.splice(1, 0, ids.pop());
+  }
+  data.matches = matches;
+  saveData(data);
+  renderSchedule();
+  renderStandings();
+};
+
+// --- Initial render ---
+renderTeamList();
+renderSchedule();
+renderStandings();
+</script>
+
+</body>
+</html>
